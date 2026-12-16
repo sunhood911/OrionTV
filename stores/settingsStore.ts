@@ -6,6 +6,10 @@ import Logger from "@/utils/Logger";
 
 const logger = Logger.withTag('SettingsStore');
 
+// 初始化/配置请求去重，避免多个页面同时触发重复请求
+let loadSettingsPromise: Promise<void> | null = null;
+let serverConfigPromise: Promise<void> | null = null;
+
 interface SettingsState {
   apiBaseUrl: string;
   m3uUrl: string;
@@ -19,6 +23,7 @@ interface SettingsState {
   isModalVisible: boolean;
   serverConfig: ServerConfig | null;
   isLoadingServerConfig: boolean;
+  initialized: boolean;
   loadSettings: () => Promise<void>;
   fetchServerConfig: () => Promise<void>;
   setApiBaseUrl: (url: string) => void;
@@ -38,40 +43,68 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   isModalVisible: false,
   serverConfig: null,
   isLoadingServerConfig: false,
+  initialized: false,
   videoSource: {
     enabledAll: true,
     sources: {},
   },
-  loadSettings: async () => {
-    const settings = await SettingsManager.get();
-    set({
-      apiBaseUrl: settings.apiBaseUrl,
-      m3uUrl: settings.m3uUrl,
-      remoteInputEnabled: settings.remoteInputEnabled || false,
-      videoSource: settings.videoSource || {
-        enabledAll: true,
-        sources: {},
-      },
-    });
-    if (settings.apiBaseUrl) {
-      api.setBaseUrl(settings.apiBaseUrl);
-      await get().fetchServerConfig();
-    }
-  },
-  fetchServerConfig: async () => {
-    set({ isLoadingServerConfig: true });
-    try {
-      const config = await api.getServerConfig();
-      if (config) {
-        storageConfig.setStorageType(config.StorageType);
-        set({ serverConfig: config });
+  loadSettings: () => {
+    if (get().initialized) return Promise.resolve();
+    if (loadSettingsPromise) return loadSettingsPromise;
+
+    const task = (async () => {
+      try {
+        const settings = await SettingsManager.get();
+        const hasApiBaseUrl = Boolean(settings.apiBaseUrl);
+        set({
+          apiBaseUrl: settings.apiBaseUrl,
+          m3uUrl: settings.m3uUrl,
+          remoteInputEnabled: settings.remoteInputEnabled || false,
+          videoSource: settings.videoSource || {
+            enabledAll: true,
+            sources: {},
+          },
+          ...(hasApiBaseUrl ? { isLoadingServerConfig: true } : {}),
+        });
+        if (hasApiBaseUrl) {
+          api.setBaseUrl(settings.apiBaseUrl);
+          await get().fetchServerConfig();
+        }
+      } finally {
+        set({ initialized: true });
       }
-    } catch (error) {
-      set({ serverConfig: null });
-      logger.error("Failed to fetch server config:", error);
-    } finally {
-      set({ isLoadingServerConfig: false });
-    }
+    })();
+
+    const promise = task.finally(() => {
+      loadSettingsPromise = null;
+    });
+    loadSettingsPromise = promise;
+    return promise;
+  },
+  fetchServerConfig: () => {
+    if (serverConfigPromise) return serverConfigPromise;
+
+    set({ isLoadingServerConfig: true });
+    const task = (async () => {
+      try {
+        const config = await api.getServerConfig();
+        if (config) {
+          storageConfig.setStorageType(config.StorageType);
+          set({ serverConfig: config, isLoadingServerConfig: false });
+        } else {
+          set({ serverConfig: null, isLoadingServerConfig: false });
+        }
+      } catch (error) {
+        set({ serverConfig: null, isLoadingServerConfig: false });
+        logger.error("Failed to fetch server config:", error);
+      }
+    })();
+
+    const promise = task.finally(() => {
+      serverConfigPromise = null;
+    });
+    serverConfigPromise = promise;
+    return promise;
   },
   setApiBaseUrl: (url) => set({ apiBaseUrl: url }),
   setM3uUrl: (url) => set({ m3uUrl: url }),
@@ -107,7 +140,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     });
     api.setBaseUrl(processedApiBaseUrl);
     // Also update the URL in the state so the input field shows the processed URL
-    set({ isModalVisible: false, apiBaseUrl: processedApiBaseUrl });
+    set({
+      isModalVisible: false,
+      apiBaseUrl: processedApiBaseUrl,
+      serverConfig: null,
+    });
     await get().fetchServerConfig();
   },
   showModal: () => set({ isModalVisible: true }),

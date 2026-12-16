@@ -40,11 +40,11 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
       const { layoutMeasurement, contentOffset, contentSize } = nativeEvent;
       const isCloseToBottom = layoutMeasurement.height + contentOffset.y >= contentSize.height - loadMoreThreshold;
 
-      if (isCloseToBottom && !loadingMore && onEndReached) {
+      if (isCloseToBottom && !loading && !loadingMore && onEndReached) {
         onEndReached();
       }
     },
-    [onEndReached, loadingMore, loadMoreThreshold]
+    [onEndReached, loading, loadingMore, loadMoreThreshold]
   );
 
   const renderFooter = () => {
@@ -71,10 +71,11 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
     );
   }
 
-  if (error) {
+  // 列表已有数据时，加载更多的错误以底部提示展示，不遮挡已加载内容
+  if (error && data.length === 0) {
     return (
       <View style={commonStyles.center}>
-        <ThemedText type="subtitle" style={{ padding: responsiveConfig.spacing }}>
+        <ThemedText type="subtitle" style={{ padding: responsiveConfig.spacing, textAlign: "center" }}>
           {error}
         </ThemedText>
       </View>
@@ -155,6 +156,13 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
             );
           })}
           {renderFooter()}
+          {error && data.length > 0 ? (
+            <View style={commonStyles.center}>
+              <ThemedText style={{ paddingVertical: responsiveConfig.spacing, textAlign: "center" }}>
+                {error}，继续向下滚动可重试
+              </ThemedText>
+            </View>
+          ) : null}
         </>
       ) : (
         <View style={commonStyles.center}>

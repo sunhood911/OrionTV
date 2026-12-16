@@ -42,6 +42,8 @@ export const useVideoHandlers = ({
       console.info(`[AUTOPLAY] Auto-play successful after onLoad`);
       
       usePlayerStore.setState({ isLoading: false });
+      // 视频加载完成后立即记录一次，确保“最近播放”已提前更新
+      usePlayerStore.getState()._savePlayRecord({}, { immediate: true });
       console.info(`[PERF] Video loading complete - isLoading set to false`);
     } catch (error) {
       console.warn(`[AUTOPLAY] Failed to auto-play after onLoad:`, error);

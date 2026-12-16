@@ -34,7 +34,7 @@
     "experiments": {
       "typedRoutes": true
     },
-    "name": "OrionTV",
+    "name": "OrionTV NG",
     "slug": "OrionTV",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
@@ -43,7 +43,7 @@
       "**/*"
     ],
     "android": {
-      "package": "com.oriontv",
+      "package": "com.riontv.ng",
       "usesCleartextTraffic": true,
       "hardwareAcceleration": true,
       "networkSecurityConfig": "@xml/network_security_config",
@@ -70,7 +70,7 @@
       ]
     },
     "ios": {
-      "bundleIdentifier": "com.oriontv",
+      "bundleIdentifier": "com.riontv.ng",
       "supportsTablet": true,
       "requireFullScreen": false,
       "supportedInterfaceOrientations": [

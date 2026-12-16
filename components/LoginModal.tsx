@@ -65,7 +65,7 @@ const LoginModal = () => {
     try {
       await api.login(isLocalStorage ? undefined : username, password);
       await checkLoginStatus(apiBaseUrl);
-      await refreshPlayRecords();
+      await refreshPlayRecords({ force: true });
       
       // Save credentials on successful login
       await LoginCredentialsManager.save({ username, password });

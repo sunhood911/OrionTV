@@ -16,11 +16,13 @@ const useFavoritesStore = create<FavoritesState>((set) => ({
     set({ loading: true, error: null });
     try {
       const favoritesData = await FavoriteManager.getAll();
-      const favoritesArray = Object.entries(favoritesData).map(([key, value]) => ({
-        ...value,
-        key,
-      }));
-      //   favoritesArray.sort((a, b) => (b.save_time || 0) - (a.save_time || 0));
+      const favoritesArray = Object.entries(favoritesData)
+        .map(([key, value]) => ({
+          ...value,
+          key,
+        }))
+        // 按收藏时间倒序（最近的在前），缺少时间的记录排到最后
+        .sort((a, b) => Number(b.save_time || 0) - Number(a.save_time || 0));
       set({ favorites: favoritesArray, loading: false });
     } catch (e) {
       const error = e instanceof Error ? e.message : "获取收藏列表失败";

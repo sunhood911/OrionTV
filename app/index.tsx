@@ -11,6 +11,7 @@ import { StyledButton } from "@/components/StyledButton";
 import useHomeStore, { RowItem, Category } from "@/stores/homeStore";
 import useAuthStore from "@/stores/authStore";
 import CustomScrollView from "@/components/CustomScrollView";
+import DoubanFilterBar from "@/components/DoubanFilterBar";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { getCommonResponsiveStyles } from "@/utils/ResponsiveStyles";
 import ResponsiveNavigation from "@/components/navigation/ResponsiveNavigation";
@@ -42,6 +43,9 @@ export default function HomeScreen() {
     loadMoreData,
     selectCategory,
     refreshPlayRecords,
+    removePlayRecord,
+    filters,
+    setFilter,
     clearError,
   } = useHomeStore();
   const { isLoggedIn, logout } = useAuthStore();
@@ -65,8 +69,11 @@ export default function HomeScreen() {
       return;
     }
 
-    // 只有在API配置完成且分类有效时才获取数据
-    if (apiConfigStatus.isConfigured && !apiConfigStatus.needsConfiguration) {
+    // 最近播放由 useFocusEffect 的 refreshPlayRecords 负责加载，避免启动时重复请求
+    if (selectedCategory.type === "record") return;
+
+    // 只有在API配置校验通过后才获取数据
+    if (apiConfigStatus.isValid === true) {
       // 对于有标签的分类，需要确保有标签才获取数据
       if (selectedCategory.tags && selectedCategory.tag) {
         fetchInitialData();
@@ -79,8 +86,7 @@ export default function HomeScreen() {
   }, [
     selectedCategory,
     selectedCategory?.tag,
-    apiConfigStatus.isConfigured,
-    apiConfigStatus.needsConfiguration,
+    apiConfigStatus.isValid,
     fetchInitialData,
     selectCategory,
   ]);
@@ -107,6 +113,10 @@ export default function HomeScreen() {
   const handleCategorySelect = (category: Category) => {
     setSelectedTag(null);
     selectCategory(category);
+    if (category.type === "record") {
+      // 进入最近播放时主动刷新记录
+      refreshPlayRecords();
+    }
   };
 
   const handleTagSelect = (tag: string) => {
@@ -144,7 +154,7 @@ export default function HomeScreen() {
       sourceName={item.sourceName}
       totalEpisodes={item.totalEpisodes}
       api={api}
-      onRecordDeleted={fetchInitialData}
+      onRecordDeleted={() => removePlayRecord(item.source, item.id)}
     />
   );
 
@@ -264,6 +274,19 @@ export default function HomeScreen() {
         />
       </View>
 
+      {/* 电影 / 电视剧 / 动漫：类型、地区、年代筛选 */}
+      {selectedCategory &&
+        selectedCategory.filterable &&
+        (selectedCategory.type === "movie" ||
+          selectedCategory.type === "tv" ||
+          selectedCategory.type === "anime") && (
+          <DoubanFilterBar
+            categoryType={selectedCategory.type}
+            filters={filters}
+            onChange={setFilter}
+          />
+        )}
+
       {/* 子分类标签 */}
       {selectedCategory && selectedCategory.tags && (
         <View style={dynamicStyles.categoryContainer}>
@@ -315,11 +338,16 @@ export default function HomeScreen() {
         <View style={commonStyles.center}>
           <ActivityIndicator size="large" />
         </View>
-      ) : error ? (
+      ) : error && contentData.length === 0 ? (
         <View style={commonStyles.center}>
-          <ThemedText type="subtitle" style={{ padding: spacing }}>
+          <ThemedText type="subtitle" style={{ padding: spacing, textAlign: "center" }}>
             {error}
           </ThemedText>
+          <StyledButton
+            text="重试"
+            onPress={() => fetchInitialData()}
+            style={{ marginTop: spacing / 2, paddingHorizontal: spacing * 2 }}
+          />
         </View>
       ) : (
         <Animated.View style={[dynamicStyles.contentContainer, { opacity: fadeAnim }]}>

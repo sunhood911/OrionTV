@@ -4,6 +4,7 @@ import { AVPlaybackStatus, Video } from "expo-av";
 import { RefObject } from "react";
 import { PlayRecord, PlayRecordManager, PlayerSettingsManager } from "@/services/storage";
 import useDetailStore, { episodesSelectorBySource } from "./detailStore";
+import useHomeStore, { RecentPlayRecordInput } from "./homeStore";
 import Logger from '@/utils/Logger';
 
 const logger = Logger.withTag('PlayerStore');
@@ -368,7 +369,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
         introEndTime,
         outroStartTime,
       };
-      PlayRecordManager.save(detail.source, detail.id.toString(), {
+      const recordData = {
         title: detail.title,
         cover: detail.poster || "",
         index: currentEpisodeIndex + 1,
@@ -379,7 +380,27 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
         year: detail.year || "",
         ...existingRecord,
         ...updates,
-      });
+      };
+
+      // 仅在开始播放/退出播放/切后台等关键节点同步首页“最近播放”，
+      // 避免 10 秒一次的进度保存导致后台首页列表频繁重渲染。
+      if (immediate) {
+        useHomeStore.getState().upsertPlayRecord(
+          detail.source,
+          detail.id.toString(),
+          {
+            ...recordData,
+            save_time: Date.now(),
+          } as RecentPlayRecordInput
+        );
+      }
+
+      // 异步持久化到本地存储或服务端
+      PlayRecordManager.save(detail.source, detail.id.toString(), recordData).catch(
+        (error) => {
+          logger.debug("Failed to save play record:", error);
+        }
+      );
     }
   },
 

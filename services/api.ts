@@ -3,6 +3,7 @@ export interface DoubanItem {
   title: string;
   poster: string;
   rate?: string;
+  year?: string;
 }
 
 export interface DoubanResponse {
@@ -86,35 +87,77 @@ export class API {
     this.baseURL = url;
   }
 
-  private async _fetch(url: string, options: RequestInit = {}): Promise<Response> {
+  private async _fetch(
+    url: string,
+    options: RequestInit = {},
+    timeoutMs = 20000
+  ): Promise<Response> {
     if (!this.baseURL) {
       throw new Error("API_URL_NOT_SET");
     }
 
-    const response = await fetch(`${this.baseURL}${url}`, options);
+    // 统一超时控制，避免服务器无响应时请求永久挂起
+    const controller = new AbortController();
+    const externalSignal = options.signal;
+    const onExternalAbort = () => controller.abort();
+    let timedOut = false;
 
-    if (response.status === 401) {
-      throw new Error("UNAUTHORIZED");
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener("abort", onExternalAbort);
+      }
     }
 
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
 
-    return response;
+    try {
+      const response = await fetch(`${this.baseURL}${url}`, {
+        ...options,
+        signal: controller.signal,
+      });
+
+      if (response.status === 401) {
+        throw new Error("UNAUTHORIZED");
+      }
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      return response;
+    } catch (error) {
+      if (timedOut && !(externalSignal && externalSignal.aborted)) {
+        throw new Error("Request timeout");
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeoutId);
+      if (externalSignal) {
+        externalSignal.removeEventListener("abort", onExternalAbort);
+      }
+    }
   }
 
   async getServerConfig(): Promise<ServerConfig> {
-    const response = await this._fetch("/api/server-config");
+    const response = await this._fetch("/api/server-config", {}, 8000);
     return response.json();
   }
 
   async login(username?: string | undefined, password?: string): Promise<{ ok: boolean }> {
-    const response = await this._fetch("/api/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password }),
-    });
+    const response = await this._fetch(
+      "/api/login",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      },
+      15000
+    );
     return response.json();
   }
 
@@ -190,26 +233,64 @@ export class API {
     pageStart: number = 0
   ): Promise<DoubanResponse> {
     const url = `/api/douban?type=${type}&tag=${encodeURIComponent(tag)}&pageSize=${pageSize}&pageStart=${pageStart}`;
-    const response = await this._fetch(url);
+    const response = await this._fetch(url, {}, 15000);
+    return response.json();
+  }
+
+  async getDoubanRecommends(params: {
+    kind: "movie" | "tv";
+    pageLimit?: number;
+    pageStart?: number;
+    category?: string;
+    format?: string;
+    region?: string;
+    year?: string;
+    platform?: string;
+    sort?: string;
+    label?: string;
+  }): Promise<DoubanResponse> {
+    const {
+      kind,
+      pageLimit = 20,
+      pageStart = 0,
+      category = "",
+      format = "",
+      region = "",
+      year = "",
+      platform = "",
+      sort = "",
+      label = "",
+    } = params;
+    const url =
+      `/api/douban/recommends?kind=${encodeURIComponent(kind)}` +
+      `&limit=${pageLimit}&start=${pageStart}` +
+      `&category=${encodeURIComponent(category)}` +
+      `&format=${encodeURIComponent(format)}` +
+      `&region=${encodeURIComponent(region)}` +
+      `&year=${encodeURIComponent(year)}` +
+      `&platform=${encodeURIComponent(platform)}` +
+      `&sort=${encodeURIComponent(sort)}` +
+      `&label=${encodeURIComponent(label)}`;
+    const response = await this._fetch(url, {}, 15000);
     return response.json();
   }
 
   async searchVideos(query: string): Promise<{ results: SearchResult[] }> {
     const url = `/api/search?q=${encodeURIComponent(query)}`;
-    const response = await this._fetch(url);
+    const response = await this._fetch(url, {}, 30000);
     return response.json();
   }
 
   async searchVideo(query: string, resourceId: string, signal?: AbortSignal): Promise<{ results: SearchResult[] }> {
     const url = `/api/search/one?q=${encodeURIComponent(query)}&resourceId=${encodeURIComponent(resourceId)}`;
-    const response = await this._fetch(url, { signal });
+    const response = await this._fetch(url, { signal }, 30000);
     const { results } = await response.json();
     return { results: results.filter((item: any) => item.title === query )};
   }
 
   async getResources(signal?: AbortSignal): Promise<ApiSite[]> {
     const url = `/api/search/resources`;
-    const response = await this._fetch(url, { signal });
+    const response = await this._fetch(url, { signal }, 20000);
     return response.json();
   }
 

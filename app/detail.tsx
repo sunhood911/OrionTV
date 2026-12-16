@@ -11,6 +11,11 @@ import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { getCommonResponsiveStyles } from "@/utils/ResponsiveStyles";
 import ResponsiveNavigation from "@/components/navigation/ResponsiveNavigation";
 import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
+import {
+  formatSourceTestResult,
+  getSourceSpeedKey,
+  useSourceSpeedTest,
+} from "@/hooks/useSourceSpeedTest";
 
 export default function DetailScreen() {
   const { q, source, id } = useLocalSearchParams<{ q: string; source?: string; id?: string }>();
@@ -33,6 +38,7 @@ export default function DetailScreen() {
     isFavorited,
     toggleFavorite,
   } = useDetailStore();
+  const { speedResults, isTesting, testSources } = useSourceSpeedTest();
 
   useEffect(() => {
     if (q) {
@@ -105,6 +111,22 @@ export default function DetailScreen() {
   // 动态样式
   const dynamicStyles = createResponsiveStyles(deviceType, spacing);
 
+  const renderSourcesHeader = (title: string) => (
+    <View style={dynamicStyles.sourcesTitleContainer}>
+      <ThemedText style={dynamicStyles.sourcesTitle}>{title}</ThemedText>
+      {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
+      <StyledButton
+        text={isTesting ? "测速中..." : "测速"}
+        onPress={() => {
+          void testSources(searchResults);
+        }}
+        disabled={isTesting || searchResults.length === 0}
+        style={dynamicStyles.speedTestButton}
+        textStyle={dynamicStyles.speedTestButtonText}
+      />
+    </View>
+  );
+
   const renderDetailContent = () => {
     if (deviceType === 'mobile') {
       // 移动端垂直布局
@@ -140,13 +162,11 @@ export default function DetailScreen() {
 
           {/* 播放源 */}
           <View style={dynamicStyles.sourcesContainer}>
-            <View style={dynamicStyles.sourcesTitleContainer}>
-              <ThemedText style={dynamicStyles.sourcesTitle}>播放源 ({searchResults.length})</ThemedText>
-              {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
-            </View>
+            {renderSourcesHeader(`播放源 (${searchResults.length})`)}
             <View style={dynamicStyles.sourceList}>
               {searchResults.map((item, index) => {
                 const isSelected = detail?.source === item.source;
+                const testResult = speedResults[getSourceSpeedKey(item)];
                 return (
                   <StyledButton
                     key={index}
@@ -165,6 +185,20 @@ export default function DetailScreen() {
                     {item.resolution && (
                       <View style={[dynamicStyles.badge, { backgroundColor: "#666" }, isSelected && dynamicStyles.selectedBadge]}>
                         <Text style={dynamicStyles.badgeText}>{item.resolution}</Text>
+                      </View>
+                    )}
+                    {testResult && (
+                      <View
+                        style={[
+                          dynamicStyles.badge,
+                          dynamicStyles.speedBadge,
+                          !testResult.testing && testResult.success && dynamicStyles.speedBadgeSuccess,
+                          !testResult.testing && !testResult.success && dynamicStyles.speedBadgeError,
+                        ]}
+                      >
+                        <Text style={dynamicStyles.badgeText}>
+                          {formatSourceTestResult(testResult, false)}
+                        </Text>
                       </View>
                     )}
                   </StyledButton>
@@ -222,13 +256,11 @@ export default function DetailScreen() {
 
           <View style={dynamicStyles.bottomContainer}>
             <View style={dynamicStyles.sourcesContainer}>
-              <View style={dynamicStyles.sourcesTitleContainer}>
-                <ThemedText style={dynamicStyles.sourcesTitle}>选择播放源 共 {searchResults.length} 个</ThemedText>
-                {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
-              </View>
+              {renderSourcesHeader(`选择播放源 共 ${searchResults.length} 个`)}
               <View style={dynamicStyles.sourceList}>
                 {searchResults.map((item, index) => {
                   const isSelected = detail?.source === item.source;
+                  const testResult = speedResults[getSourceSpeedKey(item)];
                   return (
                     <StyledButton
                       key={index}
@@ -248,6 +280,20 @@ export default function DetailScreen() {
                       {item.resolution && (
                         <View style={[dynamicStyles.badge, { backgroundColor: "#666" }, isSelected && dynamicStyles.selectedBadge]}>
                           <Text style={dynamicStyles.badgeText}>{item.resolution}</Text>
+                        </View>
+                      )}
+                      {testResult && (
+                        <View
+                          style={[
+                            dynamicStyles.badge,
+                            dynamicStyles.speedBadge,
+                            !testResult.testing && testResult.success && dynamicStyles.speedBadgeSuccess,
+                            !testResult.testing && !testResult.success && dynamicStyles.speedBadgeError,
+                          ]}
+                        >
+                          <Text style={dynamicStyles.badgeText}>
+                            {formatSourceTestResult(testResult, false)}
+                          </Text>
                         </View>
                       )}
                     </StyledButton>
@@ -393,6 +439,23 @@ const createResponsiveStyles = (deviceType: string, spacing: number) => {
       fontSize: isMobile ? 16 : isTablet ? 18 : 20,
       fontWeight: "bold",
       color: 'white',
+    },
+    speedTestButton: {
+      marginLeft: 12,
+      paddingVertical: 2,
+    },
+    speedTestButtonText: {
+      color: "white",
+      fontSize: isMobile ? 12 : 14,
+    },
+    speedBadge: {
+      backgroundColor: "rgba(255,255,255,0.12)",
+    },
+    speedBadgeSuccess: {
+      backgroundColor: "#15803d",
+    },
+    speedBadgeError: {
+      backgroundColor: "#b91c1c",
     },
     sourceList: {
       flexDirection: "row",

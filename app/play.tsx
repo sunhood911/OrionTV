@@ -147,7 +147,9 @@ export default function PlayScreen() {
     logger.info(`[PERF] PlayScreen useEffect END - took ${(perfEnd - perfStart).toFixed(2)}ms`);
 
     return () => {
-      logger.info(`[PERF] PlayScreen unmounting - calling reset()`);
+      logger.info(`[PERF] PlayScreen unmounting - flush play record and reset`);
+      // 退出/切换播放前立即保存最新进度，并同步更新内存中的“最近播放”
+      usePlayerStore.getState()._savePlayRecord({}, { immediate: true });
       reset(); // Reset state when component unmounts
     };
   }, [episodeIndex, source, position, setVideoRef, reset, loadVideo, id, title]);
@@ -164,6 +166,8 @@ export default function PlayScreen() {
   useEffect(() => {
     const handleAppStateChange = (nextAppState: AppStateStatus) => {
       if (nextAppState === "background" || nextAppState === "inactive") {
+        // 切后台前保存进度，避免退出时最近播放进度落后
+        usePlayerStore.getState()._savePlayRecord({}, { immediate: true });
         videoRef.current?.pauseAsync();
       }
     };

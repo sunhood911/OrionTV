@@ -7,6 +7,9 @@ import Logger from "@/utils/Logger";
 
 const logger = Logger.withTag('AuthStore');
 
+// 并发调用去重，避免启动阶段多个位置同时校验登录态
+let loginCheckPromise: Promise<void> | null = null;
+
 interface AuthState {
   isLoggedIn: boolean;
   isLoginModalVisible: boolean;
@@ -21,64 +24,66 @@ const useAuthStore = create<AuthState>((set) => ({
   isLoginModalVisible: false,
   showLoginModal: () => set({ isLoginModalVisible: true }),
   hideLoginModal: () => set({ isLoginModalVisible: false }),
-  checkLoginStatus: async (apiBaseUrl?: string) => {
-    if (!apiBaseUrl) {
-      set({ isLoggedIn: false, isLoginModalVisible: false });
-      return;
-    }
-    try {
-      // Wait for server config to be loaded if it's currently loading
-      const settingsState = useSettingsStore.getState();
-      let serverConfig = settingsState.serverConfig;
-      
-      // If server config is loading, wait a bit for it to complete
-      if (settingsState.isLoadingServerConfig) {
-        // Wait up to 3 seconds for server config to load
-        const maxWaitTime = 3000;
-        const checkInterval = 100;
-        let waitTime = 0;
-        
-        while (waitTime < maxWaitTime) {
-          await new Promise(resolve => setTimeout(resolve, checkInterval));
-          waitTime += checkInterval;
-          const currentState = useSettingsStore.getState();
-          if (!currentState.isLoadingServerConfig) {
-            serverConfig = currentState.serverConfig;
-            break;
+  checkLoginStatus: (apiBaseUrl?: string) => {
+    if (loginCheckPromise) return loginCheckPromise;
+
+    const task = (async () => {
+      try {
+        // 先等待设置与服务器配置加载完成，避免 apiBaseUrl/storageType 尚未就绪
+        if (!useSettingsStore.getState().initialized) {
+          await useSettingsStore.getState().loadSettings();
+        }
+
+        const settingsState = useSettingsStore.getState();
+        const baseUrl = api.baseURL || settingsState.apiBaseUrl || apiBaseUrl || "";
+        if (!baseUrl) {
+          set({ isLoggedIn: false, isLoginModalVisible: false });
+          return;
+        }
+
+        const serverConfig = settingsState.serverConfig;
+        if (!serverConfig?.StorageType) {
+          set({ isLoggedIn: false });
+          Toast.show({ type: "error", text1: "请检查网络或者服务器地址是否可用" });
+          return;
+        }
+
+        const cookies = await Cookies.get(baseUrl);
+        if (serverConfig.StorageType === "localstorage" && !cookies.auth) {
+          try {
+            const loginResult = await api.login();
+            if (loginResult && loginResult.ok) {
+              set({ isLoggedIn: true, isLoginModalVisible: false });
+            } else {
+              set({ isLoggedIn: false, isLoginModalVisible: true });
+            }
+          } catch {
+            set({ isLoggedIn: false, isLoginModalVisible: true });
+          }
+        } else {
+          const isLoggedIn = !!cookies?.auth;
+          set({ isLoggedIn });
+          if (!isLoggedIn) {
+            set({ isLoginModalVisible: true });
+          } else {
+            set({ isLoginModalVisible: false });
           }
         }
-      }
-      
-      if (!serverConfig?.StorageType) {
-        // Only show error if we're not loading and have tried to fetch the config
-        if (!settingsState.isLoadingServerConfig) {
-          Toast.show({ type: "error", text1: "请检查网络或者服务器地址是否可用" });
-        }
-        return;
-      }
-      const cookies = await Cookies.get(api.baseURL);
-      if (serverConfig && serverConfig.StorageType === "localstorage" && !cookies.auth) {
-        const loginResult = await api.login().catch(() => {
+      } catch (error) {
+        logger.error("Failed to check login status:", error);
+        if (error instanceof Error && error.message === "UNAUTHORIZED") {
           set({ isLoggedIn: false, isLoginModalVisible: true });
-        });
-        if (loginResult && loginResult.ok) {
-          set({ isLoggedIn: true });
-        }
-      } else {
-        const isLoggedIn = cookies && !!cookies.auth;
-        set({ isLoggedIn });
-        if (!isLoggedIn) {
-          set({ isLoginModalVisible: true });
+        } else {
+          set({ isLoggedIn: false });
         }
       }
-    } catch (error) {
-      logger.error("Failed to check login status:", error);
-      if (error instanceof Error && error.message === "UNAUTHORIZED") {
-        set({ isLoggedIn: false, isLoginModalVisible: true });
-      } else {
-        set({ isLoggedIn: false });
-      }
-    }
+    })();
+
+    const promise = task.finally(() => {
+      loginCheckPromise = null;
+    });
+    loginCheckPromise = promise;
+    return promise;
   },
   logout: async () => {
     try {
