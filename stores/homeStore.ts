@@ -108,6 +108,10 @@ let initialRequest: {
   promise: Promise<void>;
 } | null = null;
 
+// 在途请求取消器：快速连续切换筛选条件时取消旧请求，减少无效网络请求与超时
+let activeInitialAbort: AbortController | null = null;
+let activeLoadMoreAbort: AbortController | null = null;
+
 // 最近播放加载请求去重
 let recentRecordsRequest: Promise<void> | null = null;
 
@@ -143,6 +147,8 @@ const MAX_RANGE_STREAM_PAGES = 50;
 // 区间筛选每次用更大的上游页大小，并限制单次请求的扫描预算，避免首屏长时间等待
 const RANGE_FETCH_PAGE_SIZE = 50;
 const MAX_RANGE_FETCHES_PER_REQUEST = 4;
+// 尚未匹配到任何结果时允许的兜底扫描次数，避免窄条件触发无上限扫描/超时
+const MAX_RANGE_FETCHES_WITHOUT_RESULTS = 10;
 
 interface RangeScanState {
   key: string;
@@ -172,7 +178,8 @@ const fetchCategoryPage = (
   filters: HomeFilters,
   pageStart: number,
   yearOverride?: string,
-  pageSize = PAGE_SIZE
+  pageSize = PAGE_SIZE,
+  signal?: AbortSignal
 ) => {
   if (category.filterable) {
     const region = isAllValue(filters.region) ? "" : normalizeRegion(filters.region);
@@ -196,7 +203,7 @@ const fetchCategoryPage = (
         sort,
         pageLimit: pageSize,
         pageStart,
-      });
+      }, signal);
     }
     if (category.type === "movie" || category.type === "tv") {
       // 电影在“全部/全部/全部”时豆瓣 recommend 空标签只会返回少量数据，
@@ -207,7 +214,7 @@ const fetchCategoryPage = (
         isAllValue(filters.region) &&
         isAllValue(filters.year)
       ) {
-        return api.getDoubanData("movie", "热门", pageSize, pageStart);
+        return api.getDoubanData("movie", "热门", pageSize, pageStart, signal);
       }
       return api.getDoubanRecommends({
         kind: category.type,
@@ -218,7 +225,7 @@ const fetchCategoryPage = (
         sort,
         pageLimit: pageSize,
         pageStart,
-      });
+      }, signal);
     }
     return Promise.reject(new Error("INVALID_CATEGORY"));
   }
@@ -229,14 +236,15 @@ const fetchCategoryPage = (
   if (!category.tag) {
     return Promise.reject(new Error("INVALID_CATEGORY"));
   }
-  return api.getDoubanData(category.type, category.tag, pageSize, pageStart);
+  return api.getDoubanData(category.type, category.tag, pageSize, pageStart, signal);
 };
 
 const fetchRangePage = async (
   category: Category,
   filters: HomeFilters,
   key: string,
-  limit: number
+  limit: number,
+  signal?: AbortSignal
 ): Promise<{ items: RowItem[]; hasMore: boolean }> => {
   const config = YEAR_RANGE_CONFIG[filters.year];
   if (!config) throw new Error("INVALID_YEAR_FILTER");
@@ -268,6 +276,13 @@ const fetchRangePage = async (
     if (items.length > 0 && fetchedThisRequest >= MAX_RANGE_FETCHES_PER_REQUEST) {
       break;
     }
+    // 尚未找到结果时也要有兜底上限，避免窄条件或异常响应导致无限扫描
+    if (
+      items.length === 0 &&
+      fetchedThisRequest >= MAX_RANGE_FETCHES_WITHOUT_RESULTS
+    ) {
+      break;
+    }
 
     const streamTag = config.tags[cursor.streamIndex];
     if (!streamTag || cursor.streamFetched >= MAX_RANGE_STREAM_PAGES) {
@@ -286,7 +301,8 @@ const fetchRangePage = async (
       filters,
       cursor.streamStart,
       streamTag,
-      RANGE_FETCH_PAGE_SIZE
+      RANGE_FETCH_PAGE_SIZE,
+      signal
     );
     if (!result || !Array.isArray(result.list)) {
       throw new Error("INVALID_RESPONSE");
@@ -424,6 +440,11 @@ const useHomeStore = create<HomeState>((set, get) => ({
     }
 
     const version = ++requestVersion;
+    activeInitialAbort?.abort();
+    activeLoadMoreAbort?.abort();
+    activeLoadMoreAbort = null;
+    const initialAbort = new AbortController();
+    activeInitialAbort = initialAbort;
     const showLoading = options?.showLoading !== false;
     if (showLoading) {
       set({
@@ -488,12 +509,25 @@ const useHomeStore = create<HomeState>((set, get) => ({
           if (isRange) {
             // 区间年份需要从多种年代标签扫描并过滤，每次初始加载都重新扫描
             rangeScanState = null;
-            const page = await fetchRangePage(category, filters, key, PAGE_SIZE);
+            const page = await fetchRangePage(
+              category,
+              filters,
+              key,
+              PAGE_SIZE,
+              initialAbort.signal
+            );
             if (version !== requestVersion) return;
             newItems = page.items;
             hasMore = page.hasMore;
           } else {
-            const result = await fetchCategoryPage(category, filters, 0);
+            const result = await fetchCategoryPage(
+              category,
+              filters,
+              0,
+              undefined,
+              PAGE_SIZE,
+              initialAbort.signal
+            );
             if (version !== requestVersion) return;
             if (!result || !Array.isArray(result.list)) {
               throw new Error("INVALID_RESPONSE");
@@ -539,7 +573,14 @@ const useHomeStore = create<HomeState>((set, get) => ({
           return;
         }
 
-        const result = await fetchCategoryPage(category, filters, 0);
+        const result = await fetchCategoryPage(
+          category,
+          filters,
+          0,
+          undefined,
+          PAGE_SIZE,
+          initialAbort.signal
+        );
         if (version !== requestVersion) return;
         if (!result || !Array.isArray(result.list)) {
           throw new Error("INVALID_RESPONSE");
@@ -565,6 +606,9 @@ const useHomeStore = create<HomeState>((set, get) => ({
         if (version !== requestVersion) return;
         set({ error: getErrorMessage(err) });
       } finally {
+        if (activeInitialAbort === initialAbort) {
+          activeInitialAbort = null;
+        }
         if (version === requestVersion) {
           set({ loading: false, loadingMore: false });
         }
@@ -590,6 +634,9 @@ const useHomeStore = create<HomeState>((set, get) => ({
     const requestFilters = { ...filters };
     const categoryKey = getDataKey(selectedCategory, requestFilters);
     const version = requestVersion;
+    const loadMoreAbort = new AbortController();
+    activeLoadMoreAbort?.abort();
+    activeLoadMoreAbort = loadMoreAbort;
     set({ loadingMore: true, error: null });
 
     try {
@@ -606,7 +653,8 @@ const useHomeStore = create<HomeState>((set, get) => ({
           selectedCategory,
           requestFilters,
           categoryKey,
-          PAGE_SIZE
+          PAGE_SIZE,
+          loadMoreAbort.signal
         );
         if (version !== requestVersion) return;
         newItems = page.items;
@@ -615,7 +663,10 @@ const useHomeStore = create<HomeState>((set, get) => ({
         const result = await fetchCategoryPage(
           selectedCategory,
           requestFilters,
-          pageStart
+          pageStart,
+          undefined,
+          PAGE_SIZE,
+          loadMoreAbort.signal
         );
         if (version !== requestVersion) return;
 
@@ -672,6 +723,9 @@ const useHomeStore = create<HomeState>((set, get) => ({
       // 加载更多失败时保留已有列表，错误信息由列表底部展示，继续滚动可重试
       set({ error: getErrorMessage(err) });
     } finally {
+      if (activeLoadMoreAbort === loadMoreAbort) {
+        activeLoadMoreAbort = null;
+      }
       if (version === requestVersion) {
         set({ loadingMore: false });
       }
@@ -694,6 +748,10 @@ const useHomeStore = create<HomeState>((set, get) => ({
     // 让在途的旧分类请求失效，避免旧数据覆盖新分类
     requestVersion++;
     initialRequest = null;
+    activeInitialAbort?.abort();
+    activeInitialAbort = null;
+    activeLoadMoreAbort?.abort();
+    activeLoadMoreAbort = null;
 
     // 最近播放已经预加载在内存中，直接展示，无需等待网络
     if (category.type === "record" && get().recentRecordsLoaded) {
