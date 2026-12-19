@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { FlatList, Pressable, StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
 
 import { ThemedText } from "@/components/ThemedText";
 import { Colors } from "@/constants/Colors";
@@ -206,15 +206,15 @@ const FilterChip: React.FC<FilterChipProps> = ({
   );
 
   return (
-    <Pressable
+    <TouchableOpacity
+      activeOpacity={1}
       onPress={onPress}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
-      android_ripple={{ color: "rgba(255,255,255,0.15)" }}
       style={styles.chip}
     >
       <ThemedText style={styles.chipText}>{label}</ThemedText>
-    </Pressable>
+    </TouchableOpacity>
   );
 };
 
@@ -251,11 +251,19 @@ const DoubanFilterBar: React.FC<DoubanFilterBarProps> = ({
         rowLabel: {
           width: compact ? 40 : 56,
           fontSize: compact ? 12 : 14,
+          lineHeight: compact ? 16 : 20,
           fontWeight: "600",
           color: "#9BA1A6",
         },
-        list: {
+        // 用 ScrollView 代替 FlatList：TV 端的 react-native-tvos 会给
+        // FlatList 套一层 TVFocusGuideView，既影响高度计算，也会干扰遥控器
+        // 焦点进入列表项；固定高度的横向 ScrollView 更稳定。
+        listContainer: {
           flex: 1,
+          justifyContent: "center",
+        },
+        list: {
+          height: compact ? 28 : 36,
         },
         listContent: {
           paddingRight: spacing,
@@ -270,22 +278,25 @@ const DoubanFilterBar: React.FC<DoubanFilterBarProps> = ({
       {rows.map((row) => (
         <View key={row.key} style={styles.row}>
           <ThemedText style={styles.rowLabel}>{row.label}</ThemedText>
-          <FlatList
-            data={row.options}
-            horizontal
-            style={styles.list}
-            showsHorizontalScrollIndicator={false}
-            keyExtractor={(item) => item}
-            contentContainerStyle={styles.listContent}
-            renderItem={({ item }) => (
-              <FilterChip
-                label={item}
-                selected={filters[row.key] === item}
-                compact={compact}
-                onPress={() => onChange(row.key, item)}
-              />
-            )}
-          />
+          <View style={styles.listContainer}>
+            <ScrollView
+              horizontal
+              focusable={false}
+              showsHorizontalScrollIndicator={false}
+              style={styles.list}
+              contentContainerStyle={styles.listContent}
+            >
+              {row.options.map((item) => (
+                <FilterChip
+                  key={item}
+                  label={item}
+                  selected={filters[row.key] === item}
+                  compact={compact}
+                  onPress={() => onChange(row.key, item)}
+                />
+              ))}
+            </ScrollView>
+          </View>
         </View>
       ))}
     </View>
@@ -317,6 +328,9 @@ const createChipStyles = (
     },
     chipText: {
       fontSize: compact ? 12 : 14,
+      // ThemedText 默认 lineHeight 会随 TV 宽度放大（24 * width / 1000），
+      // 这里显式设置行高，避免 TV 上标签被撑得过高。
+      lineHeight: compact ? 16 : 20,
       fontWeight: selected ? "700" : "500",
       color: selected ? "#ffffff" : Colors.dark.text,
     },
